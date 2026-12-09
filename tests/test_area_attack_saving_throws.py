@@ -447,6 +447,124 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Goblin B resistiu (0 dano)", event_payload["log"])
         self.assertNotIn("sem alvos válidos", event_payload["log"])
 
+    async def test_request_saving_throw_broadcasts_effect_description_and_condition(self):
+        attacker = make_actor("corsario", name="Corsário")
+        target = make_actor("t1", name="Bandido")
+        state = make_session(attacker, target)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        payload = {
+            "attackerId": "corsario",
+            "actionName": "Truque Sujo",
+            "saveAttribute": "Constituição",
+            "saveDC": 14,
+            "baseDamage": 0,
+            "halfOnSave": False,
+            "effectDescription": "Cego ou Prostrado até o final do próximo turno",
+            "conditionOnFail": "Cego",
+            "targetIds": ["t1"],
+        }
+        identity = {"role": "player", "client_id": "owner-corsario"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "REQUEST_SAVING_THROW", "payload": payload},
+                identity,
+            )
+
+        self.assertEqual(len(mock_manager.events), 2)
+        _, event_payload = mock_manager.events[0]
+        self.assertEqual(
+            event_payload["effectDescription"],
+            "Cego ou Prostrado até o final do próximo turno",
+        )
+        self.assertEqual(event_payload["conditionOnFail"], "Cego")
+        self.assertIn("Truque Sujo", event_payload["log"])
+
+    async def test_resolve_action_effect_save_applies_condition_and_broadcasts_condition_update(self):
+        attacker = make_actor("corsario", name="Corsário")
+        target = make_actor("t1", name="Bandido")
+        state = make_session(attacker, target)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        payload = {
+            "attackerId": "corsario",
+            "actionName": "Truque Sujo",
+            "costType": "bonus",
+            "focusCost": 2,
+            "damageAmount": 0,
+            "healingAmount": 0,
+            "targets": [{"targetId": "t1", "damageAmount": 0, "healingAmount": 0}],
+            "appliedConditions": [
+                {
+                    "targetId": "t1",
+                    "conditionName": "Cego",
+                    "durationTurns": 1,
+                    "description": "Cego até o final do próximo turno",
+                }
+            ],
+        }
+        identity = {"role": "player", "client_id": "owner-corsario"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "RESOLVE_ACTION", "payload": payload},
+                identity,
+            )
+
+        event_types = [et for et, _ in mock_manager.events]
+        self.assertIn("ACTION_RESOLVED", event_types)
+        self.assertIn("CONDITION_UPDATE", event_types)
+        action_payload = mock_manager.events[0][1]
+        self.assertIn("Bandido afetado", action_payload["log"])
+        self.assertIn("ficou Cego", action_payload["log"])
+        self.assertNotIn("resistiu (0 dano)", action_payload["log"])
+        self.assertEqual(len(state.combatants["t1"].conditions), 1)
+        self.assertEqual(state.combatants["t1"].conditions[0].name, "Cego")
+
+    async def test_submit_saving_throw_auto_fails_paralyzed_on_dex(self):
+        from app.models.domain import ActiveCondition
+
+        attacker = make_actor("caster")
+        target = make_actor("t1", name="Alvo Paralisado")
+        target.conditions.append(
+            ActiveCondition(
+                id="cond-1",
+                name="Paralisado",
+                appliedAtTurn=0,
+                durationTurns=1,
+                sourceId="caster",
+                description="Paralisado",
+            )
+        )
+        state = make_session(attacker, target)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        payload = {
+            "requestId": "req-auto",
+            "combatantId": "t1",
+            "rollValue": 20,  # Até 20 natural falha se Paralisado em DES
+            "attribute": "Destreza",
+            "saveDC": 12,
+            "baseDamage": 18,
+            "halfOnSave": True,
+        }
+        identity = {"role": "player", "client_id": "owner-t1"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "SUBMIT_SAVING_THROW", "payload": payload},
+                identity,
+            )
+
+        _, event_payload = mock_manager.events[0]
+        self.assertFalse(event_payload["passed"])
+        self.assertEqual(event_payload["damageAmount"], 18)
+        self.assertIn("FALHA AUTOMÁTICA", event_payload["log"])
+
 
 if __name__ == "__main__":
     unittest.main()

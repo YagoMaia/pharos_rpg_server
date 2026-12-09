@@ -15,6 +15,7 @@ ConditionName = Literal[
     "Paralisado",
     "Envenenado",
     "Agarrado",
+    "Imobilizado",
     "Lento",
     "Atordoado",
 ]
@@ -94,6 +95,8 @@ class RequestSavingThrowPayload(BaseModel):
     saveDC: int
     baseDamage: int = 0
     halfOnSave: bool = True
+    effectDescription: Optional[str] = None
+    conditionOnFail: Optional[ConditionName] = None
     targetIds: List[str]
     costType: ActionCostType = "none"
     focusCost: int = 0

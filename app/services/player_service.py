@@ -380,6 +380,9 @@ class PlayerService:
         if data.targets and len(data.targets) > 0:
             results = []
             log_parts = []
+            condition_target_ids = {
+                cp.targetId for cp in (data.appliedConditions or [])
+            }
 
             for t in data.targets:
                 target = state.combatants.get(t.targetId)
@@ -402,6 +405,8 @@ class PlayerService:
                     )
                     healed = target.hp.current - old_hp
                     log_parts.append(f"{healed} PV curados em {target.name}")
+                elif target.id in condition_target_ids:
+                    log_parts.append(f"{target.name} afetado")
                 else:
                     log_parts.append(f"{target.name} resistiu (0 dano)")
 
@@ -423,8 +428,8 @@ class PlayerService:
                     f"{attacker.name} usou {data.actionName} (sem alvos válidos)."
                 )
 
-            # Aplica condições (multi-target)
-            applied_cond_logs = PlayerService._apply_conditions_from_action(
+            # Aplica condições (multi-target) e sincroniza com todos os clientes
+            applied_cond_logs, updated_cond_targets = PlayerService._apply_conditions_from_action(
                 state, data, attacker
             )
             if applied_cond_logs:
@@ -451,6 +456,17 @@ class PlayerService:
                     "results": results,
                 },
             )
+            for cond_target_id in updated_cond_targets:
+                cond_target = state.combatants.get(cond_target_id)
+                if cond_target:
+                    await manager.broadcast_event(
+                        state.session_id,
+                        "CONDITION_UPDATE",
+                        {
+                            "combatantId": cond_target_id,
+                            "conditions": [c.model_dump() for c in cond_target.conditions],
+                        },
+                    )
             return
 
         # ═══════════════════════════════════════════════════════
@@ -476,7 +492,7 @@ class PlayerService:
                 log_detail = f"curando {healed} PV de {target.name}"
 
         # Aplica condições (single-target)
-        applied_cond_logs = PlayerService._apply_conditions_from_action(
+        applied_cond_logs, updated_cond_targets = PlayerService._apply_conditions_from_action(
             state, data, attacker
         )
 
@@ -504,6 +520,17 @@ class PlayerService:
                 "attackerLegendaryRemaining": attacker.legendaryActionsRemaining,
             },
         )
+        for cond_target_id in updated_cond_targets:
+            cond_target = state.combatants.get(cond_target_id)
+            if cond_target:
+                await manager.broadcast_event(
+                    state.session_id,
+                    "CONDITION_UPDATE",
+                    {
+                        "combatantId": cond_target_id,
+                        "conditions": [c.model_dump() for c in cond_target.conditions],
+                    },
+                )
 
     # ═══════════════════════════════════════════════════════════
     # HELPER: Aplica condições enviadas junto com uma ação
@@ -513,15 +540,18 @@ class PlayerService:
         state: CombatSession,
         data: ResolveActionPayload,
         attacker: Combatant,
-    ) -> list[str]:
-        """Aplica condições embutidas em um RESOLVE_ACTION. Retorna logs."""
+    ) -> tuple[list[str], list[str]]:
+        """Aplica condições embutidas em um RESOLVE_ACTION. Retorna logs e alvos atualizados."""
         if not data.appliedConditions:
-            return []
+            return [], []
 
-        logs = []
+        logs: list[str] = []
+        updated_targets: list[str] = []
         for cp in data.appliedConditions:
             target = state.combatants.get(cp.targetId)
             if not target:
+                continue
+            if any(c.name == cp.conditionName for c in target.conditions):
                 continue
 
             condition = ActiveCondition(
@@ -533,13 +563,15 @@ class PlayerService:
                 description=cp.description,
             )
             target.conditions.append(condition)
+            if target.id not in updated_targets:
+                updated_targets.append(target.id)
 
             duration_text = (
                 f" por {cp.durationTurns} turnos" if cp.durationTurns else ""
             )
             logs.append(f"⚡ {target.name} ficou {cp.conditionName}{duration_text}!")
 
-        return logs
+        return logs, updated_targets
 
     @staticmethod
     @static_method_log
@@ -709,9 +741,10 @@ class PlayerService:
         if not valid_targets:
             return
 
+        effect_suffix = f" ({data.effectDescription})" if data.effectDescription else ""
         log_msg = (
             f"⚠️ {attacker_name} exigiu salvaguarda de {data.attribute} (CD {data.saveDC}) "
-            f"para {data.actionName} contra {len(valid_targets)} alvo(s)!"
+            f"para {data.actionName}{effect_suffix} contra {len(valid_targets)} alvo(s)!"
         )
         state.logs.append(log_msg)
 
@@ -728,6 +761,8 @@ class PlayerService:
             "saveDC": data.saveDC,
             "baseDamage": data.baseDamage,
             "halfOnSave": data.halfOnSave,
+            "effectDescription": data.effectDescription,
+            "conditionOnFail": data.conditionOnFail,
             "targetIds": valid_targets,
             "costType": data.costType,
             "focusCost": data.focusCost,
@@ -761,6 +796,7 @@ class PlayerService:
         modifier = 0
         is_crit_success = roll_value == 20
         is_crit_fail = roll_value == 1
+        auto_failed = False
 
         if data.attribute and data.saveDC is not None:
             res = resolve_saving_throw(
@@ -771,6 +807,7 @@ class PlayerService:
             passed = res["passed"]
             is_crit_success = res["is_crit_success"]
             is_crit_fail = res["is_crit_fail"]
+            auto_failed = bool(res.get("auto_failed", False))
         else:
             if data.total is not None:
                 total = data.total
@@ -808,7 +845,7 @@ class PlayerService:
         if data.applyDamage and damage_amount > 0:
             target.hp.current = max(0, target.hp.current - damage_amount)
 
-        res_str = "SUCESSO" if passed else "FALHA"
+        res_str = "SUCESSO" if passed else ("FALHA AUTOMÁTICA" if auto_failed else "FALHA")
         attr_label = data.attribute or "Salvaguarda"
         log_msg = (
             f"🎲 {target.name} rolou salvaguarda de {attr_label}: "
