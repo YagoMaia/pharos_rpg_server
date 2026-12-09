@@ -380,6 +380,73 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event_payload["isCritSuccess"])
         self.assertEqual(event_payload["damageAmount"], 15)  # 30 // 2
 
+    async def test_submit_saving_throw_recalculates_stale_client_damage(self):
+        attacker = make_actor("caster")
+        target1 = make_actor("t1")  # Destreza mod = 3
+        state = make_session(attacker, target1)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        # Cliente enviou damageAmount=0 defasado, mas com attribute/saveDC/baseDamage válidos:
+        # 12 + 3 = 15 >= 15 (Passou) -> metade de 25 = 12
+        payload = {
+            "requestId": "req-stale",
+            "combatantId": "t1",
+            "rollValue": 12,
+            "attribute": "Destreza",
+            "saveDC": 15,
+            "baseDamage": 25,
+            "halfOnSave": True,
+            "damageAmount": 0,
+        }
+        identity = {"role": "player", "client_id": "owner-t1"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "SUBMIT_SAVING_THROW", "payload": payload},
+                identity,
+            )
+
+        _, event_payload = mock_manager.events[0]
+        self.assertTrue(event_payload["passed"])
+        self.assertEqual(event_payload["damageAmount"], 12)
+
+    async def test_resolve_action_multi_logs_resisted_targets_and_includes_attacker_name(self):
+        attacker = make_actor("caster", name="Mago Ignis")
+        target1 = make_actor("t1", name="Goblin A")
+        target2 = make_actor("t2", name="Goblin B")
+        state = make_session(attacker, target1, target2)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        payload = {
+            "attackerId": "caster",
+            "actionName": "Onda de Tremor",
+            "costType": "standard",
+            "focusCost": 4,
+            "damageAmount": 0,
+            "healingAmount": 0,
+            "targets": [
+                {"targetId": "t1", "damageAmount": 0, "healingAmount": 0},
+                {"targetId": "t2", "damageAmount": 0, "healingAmount": 0},
+            ],
+        }
+        identity = {"role": "player", "client_id": "owner-caster"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "RESOLVE_ACTION", "payload": payload},
+                identity,
+            )
+
+        self.assertEqual(len(mock_manager.events), 1)
+        event_type, event_payload = mock_manager.events[0]
+        self.assertEqual(event_type, "ACTION_RESOLVED")
+        self.assertEqual(event_payload["attackerName"], "Mago Ignis")
+        self.assertIn("Goblin A resistiu (0 dano)", event_payload["log"])
+        self.assertIn("Goblin B resistiu (0 dano)", event_payload["log"])
+        self.assertNotIn("sem alvos válidos", event_payload["log"])
+
 
 if __name__ == "__main__":
     unittest.main()

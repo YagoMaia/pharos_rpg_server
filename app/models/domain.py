@@ -93,6 +93,9 @@ class Spell(BaseModel):
     cost: int = 0
 
     isAttack: bool = False
+    isAreaAttack: bool = False
+    saveAttribute: Optional[AttributeName] = None
+    halfOnSave: Optional[bool] = None
     damageFormula: Optional[str] = None  # Ex: "1d10"
     actionType: str = "standard"
 
@@ -145,6 +148,7 @@ class Combatant(BaseModel):
     sheetId: Optional[str] = None
     name: str
     baseName: Optional[str] = None
+    level: int = Field(default=1, ge=1)
     image: Optional[str] = None
     compendiumSlug: Optional[str] = None
     feats: List[CombatFeat] = Field(default_factory=list)

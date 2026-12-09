@@ -402,6 +402,8 @@ class PlayerService:
                     )
                     healed = target.hp.current - old_hp
                     log_parts.append(f"{healed} PV curados em {target.name}")
+                else:
+                    log_parts.append(f"{target.name} resistiu (0 dano)")
 
                 results.append(
                     {
@@ -436,6 +438,7 @@ class PlayerService:
                 {
                     "type": "multi",
                     "attackerId": attacker.id,
+                    "attackerName": attacker.name,
                     "targetId": None,
                     "targetHp": None,
                     "actionName": data.actionName,
@@ -489,6 +492,7 @@ class PlayerService:
             {
                 "type": event_type,
                 "attackerId": attacker.id,
+                "attackerName": attacker.name,
                 "targetId": target.id if target else None,
                 "targetHp": target.hp.current if target else None,
                 "actionName": data.actionName,
@@ -788,11 +792,18 @@ class PlayerService:
                 )
             )
 
-        damage_amount = data.damageAmount
-        if damage_amount is None:
-            base_damage = data.baseDamage or 0
-            half_on_save = data.halfOnSave if data.halfOnSave is not None else True
-            damage_amount = calculate_area_damage(base_damage, passed, half_on_save)
+        half_on_save = data.halfOnSave if data.halfOnSave is not None else True
+        if data.attribute and data.saveDC is not None and data.baseDamage is not None:
+            damage_amount = calculate_area_damage(
+                data.baseDamage, passed, half_on_save
+            )
+        else:
+            damage_amount = data.damageAmount
+            if damage_amount is None:
+                base_damage = data.baseDamage or 0
+                damage_amount = calculate_area_damage(
+                    base_damage, passed, half_on_save
+                )
 
         if data.applyDamage and damage_amount > 0:
             target.hp.current = max(0, target.hp.current - damage_amount)
