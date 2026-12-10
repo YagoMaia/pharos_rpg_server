@@ -151,6 +151,32 @@ class PlayerService:
 
     @staticmethod
     @static_method_log
+    async def update_focus(state: CombatSession, payload: dict):
+        """Atualiza Foco a partir da ficha local e dispara evento Delta."""
+        target_id = payload["combatantId"]
+        raw_focus = payload["newFocus"]
+        combatant = state.combatants.get(target_id)
+
+        if combatant:
+            old_focus = combatant.focus.current
+            max_focus = max(0, combatant.focus.max)
+            new_focus = max(0, min(int(raw_focus), max_focus))
+            combatant.focus.current = new_focus
+            diff = old_focus - new_focus
+            action_text = "recuperou" if diff < 0 else "gastou"
+            log_msg = f"{combatant.name} {action_text} {abs(diff)} de Foco."
+            state.logs.append(log_msg)
+
+            from app.managers.connection import manager
+
+            await manager.broadcast_event(
+                state.session_id,
+                "FOCUS_UPDATE",
+                {"combatantId": target_id, "newFocus": new_focus, "log": log_msg},
+            )
+
+    @staticmethod
+    @static_method_log
     async def update_burden(state: CombatSession, payload: dict):
         """Exaustão e carga da ficha mudaram: atualiza máximos, deslocamento e ações."""
         data = UpdateBurdenPayload(**payload)
@@ -449,6 +475,9 @@ class PlayerService:
                     target.hp.current = min(
                         target.hp.max, target.hp.current + t.healingAmount
                     )
+                    if old_hp <= 0 and target.hp.current > 0:
+                        target.deathSaves.successes = 0
+                        target.deathSaves.failures = 0
                     healed = target.hp.current - old_hp
                     log_parts.append(f"{healed} PV curados em {target.name}")
                 elif target.id in condition_target_ids:
@@ -534,6 +563,9 @@ class PlayerService:
                 target.hp.current = min(
                     target.hp.max, target.hp.current + data.healingAmount
                 )
+                if old_hp <= 0 and target.hp.current > 0:
+                    target.deathSaves.successes = 0
+                    target.deathSaves.failures = 0
                 healed = target.hp.current - old_hp
                 log_detail = f"curando {healed} PV de {target.name}"
 

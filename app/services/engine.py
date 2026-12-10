@@ -7,7 +7,6 @@ from app.models.events import UpdateBurdenPayload
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
 
-
 GM_EVENTS = {
     "GM_CONNECT",
     "GM_UPDATE_COMBATANT",
@@ -117,7 +116,7 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
-        if event_type == "UPDATE_BURDEN":
+        if event_type in ("UPDATE_BURDEN", "UPDATE_FOCUS", "MANUAL_UPDATE"):
             # Autoriza exatamente o combatente que o serviço vai atualizar.
             actor_id = payload.get("combatantId")
         else:
@@ -261,6 +260,8 @@ class GameLogic:
                     await PlayerService.join_session(state, payload)
                 case "MANUAL_UPDATE":
                     await PlayerService.update_hp(state, payload)
+                case "UPDATE_FOCUS":
+                    await PlayerService.update_focus(state, payload)
                 case "CHANGE_STANCE":
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":

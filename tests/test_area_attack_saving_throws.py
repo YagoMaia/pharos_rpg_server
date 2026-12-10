@@ -567,6 +567,93 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event_payload["damageAmount"], 18)
         self.assertIn("FALHA AUTOMÁTICA", event_payload["log"])
 
+    async def test_resolve_action_medicine_revives_dying_target_and_resets_death_saves(self):
+        medic = make_actor("medic", name="Curandeira")
+        fallen = make_actor(
+            "fallen",
+            name="Aliado Caído",
+            hp={"current": 0, "max": 20},
+            deathSaves={"successes": 1, "failures": 2},
+        )
+        state = make_session(medic, fallen)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        payload = {
+            "attackerId": "medic",
+            "targetId": "fallen",
+            "actionName": "Medicina (Estabilizar)",
+            "costType": "standard",
+            "focusCost": 0,
+            "damageAmount": 0,
+            "healingAmount": 1,
+        }
+        identity = {"role": "player", "client_id": "owner-medic"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "RESOLVE_ACTION", "payload": payload},
+                identity,
+            )
+
+        self.assertEqual(state.combatants["fallen"].hp.current, 1)
+        self.assertEqual(state.combatants["fallen"].deathSaves.successes, 0)
+        self.assertEqual(state.combatants["fallen"].deathSaves.failures, 0)
+
+    async def test_player_update_focus_syncs_and_broadcasts_focus_update(self):
+        hero = make_actor("hero", name="Kuro", focus={"current": 10, "max": 12})
+        state = make_session(hero)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        identity = {"role": "player", "client_id": "owner-hero"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {
+                    "type": "UPDATE_FOCUS",
+                    "payload": {"combatantId": "hero", "newFocus": 7},
+                },
+                identity,
+            )
+
+        self.assertEqual(state.combatants["hero"].focus.current, 7)
+        self.assertEqual(len(mock_manager.events), 1)
+        event_name, event_payload = mock_manager.events[0]
+        self.assertEqual(event_name, "FOCUS_UPDATE")
+        self.assertEqual(event_payload["combatantId"], "hero")
+        self.assertEqual(event_payload["newFocus"], 7)
+
+    async def test_gm_heal_revives_dying_target_and_resets_death_saves(self):
+        fallen = make_actor(
+            "fallen",
+            name="Aliado Caído",
+            hp={"current": 0, "max": 20},
+            deathSaves={"successes": 2, "failures": 1},
+        )
+        state = make_session(fallen)
+        mock_manager = MemoryManagerMock(state)
+
+        engine = GameLogic(mock_manager)
+        gm_identity = {"role": "gm", "client_id": "gm-client"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {
+                    "type": "GM_UPDATE_COMBATANT",
+                    "payload": {
+                        "combatantId": "fallen",
+                        "field": "hp_current",
+                        "value": 5,
+                    },
+                },
+                gm_identity,
+            )
+
+        self.assertEqual(state.combatants["fallen"].hp.current, 5)
+        self.assertEqual(state.combatants["fallen"].deathSaves.successes, 0)
+        self.assertEqual(state.combatants["fallen"].deathSaves.failures, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

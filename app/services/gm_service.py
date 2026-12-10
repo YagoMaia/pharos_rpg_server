@@ -66,9 +66,13 @@ class GMService:
 
             # 1. Calcula a diferença e gera o texto do log conforme o campo alterado
             if field == "hp_current":
-                diff = combatant.hp.current - value
+                old_hp = combatant.hp.current
+                diff = old_hp - value
                 action_text = "curou" if diff < 0 else "deu dano em"
                 log_msg = f"Mestre {action_text} {combatant.name}: {abs(diff)} PV."
+                if old_hp <= 0 and value > 0:
+                    combatant.deathSaves.successes = 0
+                    combatant.deathSaves.failures = 0
                 combatant.hp.current = value
             else:  # field == "current_focus"
                 diff = combatant.focus.current - value

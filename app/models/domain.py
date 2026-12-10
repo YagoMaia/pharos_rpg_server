@@ -154,6 +154,7 @@ class Combatant(BaseModel):
     name: str
     baseName: str | None = None
     level: int = Field(default=1, ge=1)
+    medicineBonus: int | None = None
     image: str | None = None
     compendiumSlug: str | None = None
     feats: list[CombatFeat] = Field(default_factory=list)
