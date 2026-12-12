@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.managers.connection import manager
 from app.models.domain import Combatant, CombatSession
 from app.services.campaign_store import CampaignStore
+from app.services.turn_order import add_to_turn_order, sort_turn_order
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
@@ -555,17 +556,16 @@ async def launch_encounter(
                 actions=snapshot.get("actions"),
                 legendaryActionsMax=int(snapshot.get("legendaryActionsMax") or m.get("legendaryActionsMax") or 0),
                 legendaryActionsRemaining=int(snapshot.get("legendaryActionsMax") or m.get("legendaryActionsMax") or 0),
+                turnsPerRound=2 if int(snapshot.get("turnsPerRound") or 1) >= 2 else 1,
             )
             state.combatants[combatant_id] = combatant
-            state.turn_order.append(combatant_id)
+            add_to_turn_order(state, combatant)
             state.logs.append(
                 f"(Encontro) {combatant_name} entrou na iniciativa ({init_roll})."
             )
             added_count += 1
 
-    state.turn_order.sort(
-        key=lambda x: state.combatants[x].initiative, reverse=True
-    )
+    sort_turn_order(state)
 
     store.update_encounter(
         user["id"],

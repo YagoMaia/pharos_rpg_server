@@ -208,6 +208,8 @@ class Combatant(BaseModel):
     exhaustionLevel: int = Field(default=0, ge=0, le=6)
     encumbrance: Literal["light", "heavy", "overloaded"] = "light"
     legendaryActionsMax: int = Field(default=0, ge=0)
+    # Criaturas com dois turnos por rodada (o segundo na iniciativa - 10).
+    turnsPerRound: int = Field(default=1, ge=1, le=2)
     legendaryActionsRemaining: int = Field(default=0, ge=0)
 
 

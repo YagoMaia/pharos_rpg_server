@@ -1,6 +1,11 @@
 from app.core.utils import static_method_log
 from app.models.domain import Combatant, CombatSession, DeathSaves
 from app.models.events import RemoveCombatantPayload
+from app.services.turn_order import (
+    add_to_turn_order,
+    remove_from_turn_order,
+    sort_turn_order,
+)
 
 
 class GMService:
@@ -40,23 +45,13 @@ class GMService:
     async def add_npc(state: CombatSession, payload: dict):
         new_npc = Combatant(**payload)
         state.combatants[new_npc.id] = new_npc
-        state.turn_order.append(new_npc.id)
-        GMService.sort_turn_order(state)
+        add_to_turn_order(state, new_npc)
         state.logs.append(f"(GM) Adicionou: {new_npc.name}")
 
     @staticmethod
     def sort_turn_order(state: CombatSession):
         """Ordena por iniciativa (maior primeiro) sem mudar de quem é o turno."""
-        active = (
-            state.turn_order[state.turn_index]
-            if 0 <= state.turn_index < len(state.turn_order)
-            else None
-        )
-        state.turn_order.sort(
-            key=lambda x: state.combatants[x].initiative, reverse=True
-        )
-        if active in state.turn_order:
-            state.turn_index = state.turn_order.index(active)
+        sort_turn_order(state)
 
     @staticmethod
     @static_method_log
@@ -136,25 +131,10 @@ class GMService:
         # 1. Recupera nome para o log antes de deletar
         name = state.combatants[c_id].name
 
-        # 2. Descobre o índice dele na ordem atual
-        try:
-            removed_index = state.turn_order.index(c_id)
-        except ValueError:
-            removed_index = -1
-
-        # 3. Remove dos dados
+        # 2. Remove dos dados e da ordem (todas as entradas, se tiver dois turnos)
         del state.combatants[c_id]
         state.combatantOwners.pop(c_id, None)
-        if c_id in state.turn_order:
-            state.turn_order.remove(c_id)
-
-        if removed_index != -1 and removed_index < state.turn_index:
-            state.turn_index = max(0, state.turn_index - 1)
-
-        if len(state.turn_order) > 0:
-            state.turn_index = state.turn_index % len(state.turn_order)
-        else:
-            state.turn_index = 0
+        remove_from_turn_order(state, c_id)
 
         state.logs.append(f"{name} foi removido do combate.")
 

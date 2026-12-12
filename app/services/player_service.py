@@ -20,6 +20,12 @@ from app.services.combat_utils import (
     resolve_saving_throw,
 )
 from app.services.gm_service import GMService
+from app.services.turn_order import (
+    actor_id,
+    add_to_turn_order,
+    sort_turn_order,
+    turn_number,
+)
 
 # Salvaguarda de Morte: d20 + Constituição precisa superar a CD (13 ou mais).
 DEATH_SAVE_DC = 12
@@ -91,8 +97,7 @@ class PlayerService:
         else:
             apply_burden_to_turn_actions(new_combatant)
             state.combatants[new_combatant.id] = new_combatant
-            if new_combatant.id not in state.turn_order:
-                state.turn_order.append(new_combatant.id)
+            add_to_turn_order(state, new_combatant)
             state.logs.append(f"{new_combatant.name} entrou no combate.")
 
         # Processa o Pet (se enviado junto)
@@ -106,19 +111,13 @@ class PlayerService:
                 state.logs.append(f"🐾 {pet_combatant.name} reconectou.")
             else:
                 state.combatants[pet_combatant.id] = pet_combatant
-                if pet_combatant.id not in state.turn_order:
-                    state.turn_order.append(pet_combatant.id)
+                add_to_turn_order(state, pet_combatant)
                 state.logs.append(
                     f"🐾 {pet_combatant.name} entrou no combate como companheiro."
                 )
 
-        # Reordena por iniciativa
-        state.turn_order.sort(
-            key=lambda x: state.combatants[x].initiative
-            if x in state.combatants
-            else 0,
-            reverse=True,
-        )
+        # Reordena por iniciativa (sem mudar de quem é o turno)
+        sort_turn_order(state)
 
     @staticmethod
     @static_method_log
@@ -292,7 +291,8 @@ class PlayerService:
             if not state.turn_order:
                 continue
             state.turn_index = (state.turn_index + 1) % len(state.turn_order)
-            next_id = state.turn_order[state.turn_index]
+            next_entry = state.turn_order[state.turn_index]
+            next_id = actor_id(next_entry)
             next_actor = state.combatants.get(next_id)
 
             if not next_actor:
@@ -359,13 +359,19 @@ class PlayerService:
             log_msg = f"⚔️ --- Turno de {next_actor.name} ---"
 
         # ═══════════════════════════════════════════════════════
-        # CONDIÇÕES: Decremento de duração no início do turno
+        # CONDIÇÕES: Decremento de duração no início do turno. Com dois
+        # turnos por rodada, a duração conta só no primeiro.
         # ═══════════════════════════════════════════════════════
+        turn_of_round = turn_number(next_entry)
+        if next_actor.turnsPerRound >= 2:
+            log_msg = log_msg.replace(" ---", f" ({turn_of_round}º turno) ---", 1)
         expired_conditions = []
         remaining_conditions = []
         for cond in next_actor.conditions:
-            cond.saveAttempted = False
-            if cond.durationTurns is not None:
+            # A salvaguarda de fim de turno é uma por rodada (no último turno).
+            if turn_of_round == 1:
+                cond.saveAttempted = False
+            if cond.durationTurns is not None and turn_of_round == 1:
                 cond.durationTurns -= 1
                 if cond.durationTurns <= 0:
                     expired_conditions.append(cond)
@@ -404,6 +410,7 @@ class PlayerService:
             {
                 "newActiveId": next_id,
                 "turnIndex": state.turn_index,
+                "turnOfRound": turn_of_round,
                 "log": log_msg,
                 "turnActions": next_actor.turnActions.model_dump(),
                 "legendaryActionsRemaining": next_actor.legendaryActionsRemaining,
@@ -770,12 +777,15 @@ class PlayerService:
         """Salvaguarda no fim do turno: passou, a condição sai."""
         data = ConditionSavePayload(**payload)
         if not 0 <= state.turn_index < len(state.turn_order) or (
-            state.turn_order[state.turn_index] != data.combatantId
+            actor_id(state.turn_order[state.turn_index]) != data.combatantId
         ):
             raise ValueError("A salvaguarda da condição requer o turno ativo do combatente.")
         combatant = state.combatants.get(data.combatantId)
         if combatant is None:
             return
+        # Com dois turnos por rodada, a salvaguarda fica para o último.
+        if turn_number(state.turn_order[state.turn_index]) < combatant.turnsPerRound:
+            raise ValueError("A salvaguarda da condição fica para o último turno da rodada.")
         condition = next(
             (c for c in combatant.conditions if c.id == data.conditionId), None
         )

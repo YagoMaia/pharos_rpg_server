@@ -10,6 +10,7 @@ from app.models.events import (
 )
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
+from app.services.turn_order import actor_id as turn_actor_id
 
 # Validados antes da autorização, que usa só o combatantId do próprio evento.
 VALIDATED_PLAYER_EVENTS = {
@@ -117,7 +118,7 @@ class GameLogic:
         if event_type == "END_TURN":
             if not state.turn_order:
                 return
-            active_id = state.turn_order[state.turn_index]
+            active_id = turn_actor_id(state.turn_order[state.turn_index])
             if not self._owned_by_client(state, active_id, client_id):
                 raise AuthorizationError(
                     "Apenas o dono do turno atual ou o GM pode encerrar o turno."
