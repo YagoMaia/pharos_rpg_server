@@ -83,10 +83,14 @@ class TestCombatUtils(unittest.TestCase):
 
     def test_resolve_saving_throw(self):
         target = make_actor("target")  # Destreza modifier = 3
-        # Normal pass: 11 + 3 = 14 >= 14
-        res = resolve_saving_throw(target, "Destreza", save_dc=14, roll_result=11)
+        # Normal pass: 12 + 3 = 15 > 14
+        res = resolve_saving_throw(target, "Destreza", save_dc=14, roll_result=12)
         self.assertTrue(res["passed"])
-        self.assertEqual(res["total"], 14)
+        self.assertEqual(res["total"], 15)
+
+        # Livro de Regras (10/12): empate falha. 11 + 3 = 14 = CD 14
+        tie = resolve_saving_throw(target, "Destreza", save_dc=14, roll_result=11)
+        self.assertFalse(tie["passed"])
         self.assertFalse(res["is_crit_success"])
         self.assertFalse(res["is_crit_fail"])
 
@@ -325,7 +329,7 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
         payload = {
             "requestId": "req-456",
             "combatantId": "t1",
-            "rollValue": 12,  # 12 + 3 = 15 >= 15 -> Passes
+            "rollValue": 13,  # 13 + 3 = 16 > 15 -> Passes
             "attribute": "Destreza",
             "saveDC": 15,
             "baseDamage": 20,
@@ -390,11 +394,11 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
 
         engine = GameLogic(mock_manager)
         # Cliente enviou damageAmount=0 defasado, mas com attribute/saveDC/baseDamage válidos:
-        # 12 + 3 = 15 >= 15 (Passou) -> metade de 25 = 12
+        # 13 + 3 = 16 > 15 (Passou) -> metade de 25 = 12
         payload = {
             "requestId": "req-stale",
             "combatantId": "t1",
-            "rollValue": 12,
+            "rollValue": 13,
             "attribute": "Destreza",
             "saveDC": 15,
             "baseDamage": 25,
@@ -654,6 +658,71 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.combatants["fallen"].deathSaves.successes, 0)
         self.assertEqual(state.combatants["fallen"].deathSaves.failures, 0)
 
+
+    async def _submit_save(self, payload):
+        state = make_session(make_actor("caster"), make_actor("t1"))  # Destreza mod = 3
+        mock_manager = MemoryManagerMock(state)
+        engine = GameLogic(mock_manager)
+        identity = {"role": "player", "client_id": "owner-t1"}
+        with patch("app.managers.connection.manager", mock_manager):
+            await engine.handle_message(
+                state.session_id,
+                {"type": "SUBMIT_SAVING_THROW", "payload": payload},
+                identity,
+            )
+        return state, mock_manager.events[0][1]
+
+    async def test_submit_saving_throw_tie_fails(self):
+        # 12 + 3 = 15 contra CD 15: empate falha (dano cheio).
+        _, event = await self._submit_save(
+            {
+                "requestId": "req-tie",
+                "combatantId": "t1",
+                "rollValue": 12,
+                "attribute": "Destreza",
+                "saveDC": 15,
+                "baseDamage": 20,
+                "halfOnSave": True,
+            }
+        )
+        self.assertEqual(event["total"], 15)
+        self.assertFalse(event["passed"])
+        self.assertEqual(event["damageAmount"], 20)
+
+    async def test_submit_saving_throw_tie_ignores_stale_client_passed(self):
+        # Cliente antigo (empate passava) envia passed=True: com atributo e CD
+        # o servidor recalcula e o empate continua falhando.
+        _, event = await self._submit_save(
+            {
+                "requestId": "req-tie-old",
+                "combatantId": "t1",
+                "rollValue": 12,
+                "total": 15,
+                "passed": True,
+                "attribute": "Destreza",
+                "saveDC": 15,
+                "baseDamage": 20,
+                "halfOnSave": True,
+            }
+        )
+        self.assertFalse(event["passed"])
+        self.assertEqual(event["damageAmount"], 20)
+
+    async def test_submit_saving_throw_tie_fails_without_attribute(self):
+        # Sem atributo (caminho manual) e sem passed: total == CD falha.
+        _, event = await self._submit_save(
+            {
+                "requestId": "req-tie-manual",
+                "combatantId": "t1",
+                "rollValue": 10,
+                "total": 15,
+                "saveDC": 15,
+                "baseDamage": 20,
+                "halfOnSave": True,
+            }
+        )
+        self.assertFalse(event["passed"])
+        self.assertEqual(event["damageAmount"], 20)
 
 if __name__ == "__main__":
     unittest.main()

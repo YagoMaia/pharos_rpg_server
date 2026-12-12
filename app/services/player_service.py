@@ -21,6 +21,9 @@ from app.services.combat_utils import (
 )
 from app.services.gm_service import GMService
 
+# Salvaguarda de Morte: d20 + Constituição precisa superar a CD (13 ou mais).
+DEATH_SAVE_DC = 12
+
 
 class PlayerService:
     @staticmethod
@@ -663,6 +666,9 @@ class PlayerService:
             return
 
         d20 = payload.get("rollValue", random.randint(1, 20))
+        # Livro de Regras: d20 + Constituição contra CD 12 (precisa de 13 ou mais).
+        con = combatant.attributes.get("Constituição")
+        total = d20 + (con.modifier if con else 0)
 
         if d20 == 20:
             combatant.hp.current = 1
@@ -672,12 +678,18 @@ class PlayerService:
         elif d20 == 1:
             combatant.deathSaves.failures += 2
             log_msg = f"{combatant.name} rolou 1 CRÍTICO! 2 falhas no teste de morte."
-        elif d20 >= 10:
+        elif total > DEATH_SAVE_DC:
             combatant.deathSaves.successes += 1
-            log_msg = f"{combatant.name} rolou {d20} — Sucesso no teste de morte."
+            log_msg = (
+                f"{combatant.name} rolou {d20} (total {total} vs CD {DEATH_SAVE_DC}) "
+                "— Sucesso no teste de morte."
+            )
         else:
             combatant.deathSaves.failures += 1
-            log_msg = f"{combatant.name} rolou {d20} — Falha no teste de morte."
+            log_msg = (
+                f"{combatant.name} rolou {d20} (total {total} vs CD {DEATH_SAVE_DC}) "
+                "— Falha no teste de morte."
+            )
 
         combatant.turnActions.standard = False
         state.logs.append(log_msg)
@@ -965,7 +977,7 @@ class PlayerService:
                 if data.passed is not None
                 else (
                     is_crit_success
-                    or (not is_crit_fail and total >= (data.saveDC or 10))
+                    or (not is_crit_fail and total > (data.saveDC or 10))
                 )
             )
 

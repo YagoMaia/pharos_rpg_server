@@ -75,7 +75,8 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
         await self.save(condition, 20)
         self.assertEqual(len(await self.conditions()), 1, "não há nova tentativa no mesmo turno")
         await self.advance_round()
-        await self.save(condition, 10, total=1, autoFail=True)
+        # Livro de Regras (10/12): 11 + 3 = 14 supera a CD 13 (empate falharia).
+        await self.save(condition, 11, total=1, autoFail=True)
         self.assertEqual(await self.conditions(), [])
         self.assertIn("não está mais Envenenado", (await self.manager.get_state("room")).logs[-1])
 

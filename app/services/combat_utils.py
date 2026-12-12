@@ -63,7 +63,8 @@ def resolve_saving_throw(
 
     is_crit_success = roll_result == 20
     is_crit_fail = roll_result == 1
-    passed = is_crit_success or (not is_crit_fail and total >= save_dc)
+    # Livro de Regras (10/12/2026): a salvaguarda precisa superar a CD; empate falha.
+    passed = is_crit_success or (not is_crit_fail and total > save_dc)
     return {
         "roll": roll_result,
         "modifier": modifier,
