@@ -100,5 +100,58 @@ jobs:
             echo "${{ steps.meta.outputs.tags }}"
             echo '```'
             echo ""
-            echo "Para rollback no servidor, fixe a tag \`sha-<commit>\` desejada no \`docker-compose.yml\` e rode \`docker compose pull && docker compose up -d\`."
+            echo "Para rollback no servidor, fixe a tag \`sha-<commit>\` desejada no \`docker-compose.prod.yml\` (\`PHAROS_IMAGE_TAG\`) e rode \`docker compose -f docker-compose.prod.yml up -d\`."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Trigger VPS deploy (Watchtower)
+    needs: [publish]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Watchtower HTTP API update
+        id: watchtower
+        env:
+          WATCHTOWER_WEBHOOK_URL: ${{ secrets.WATCHTOWER_WEBHOOK_URL }}
+          WATCHTOWER_HTTP_API_TOKEN: ${{ secrets.WATCHTOWER_HTTP_API_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$WATCHTOWER_WEBHOOK_URL" ] || [ -z "$WATCHTOWER_HTTP_API_TOKEN" ]; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "## VPS Deploy Skipped"
+              echo ""
+              echo "Configure os secrets \`WATCHTOWER_WEBHOOK_URL\` e \`WATCHTOWER_HTTP_API_TOKEN\` neste repositório para ativar o deploy automático via Watchtower."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "skipped=false" >> "$GITHUB_OUTPUT"
+          endpoint="${WATCHTOWER_WEBHOOK_URL%/}/v1/update"
+          echo "Acionando Watchtower em $endpoint ..."
+          curl --fail --silent --show-error --max-time 180 \
+            -X POST "$endpoint" \
+            -H "Authorization: Bearer ${WATCHTOWER_HTTP_API_TOKEN}"
+
+      - name: Verify backend health after deploy
+        if: steps.watchtower.outputs.skipped != 'true'
+        env:
+          HEALTHCHECK_URL: ${{ vars.BACKEND_HEALTHCHECK_URL || 'https://pharos-server.yagomaia.com.br/health' }}
+        shell: bash
+        run: |
+          echo "Aguardando backend responder em $HEALTHCHECK_URL ..."
+          for attempt in 1 2 3 4 5 6; do
+            if curl --fail --silent --show-error --max-time 10 "$HEALTHCHECK_URL"; then
+              echo ""
+              {
+                echo "## VPS Deploy Triggered"
+                echo ""
+                echo "- Watchtower atualizado com sucesso."
+                echo "- Healthcheck \`$HEALTHCHECK_URL\` respondeu OK (tentativa $attempt)."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Healthcheck falhou após 6 tentativas em $HEALTHCHECK_URL" >&2
+          exit 1

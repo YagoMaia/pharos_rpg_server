@@ -207,3 +207,28 @@ numa **campanha de ensaio**, roda o fluxo MCP pelo cliente oficial (importar, re
 por janelas, rascunho com vínculo, tentativas recusadas de aplicar) e revoga a
 credencial no final. Usar ensaio não é frescura: fonte bruta é imutável e não existe
 exclusão, então nota escrita na campanha real fica lá para sempre.
+
+## Deploy automático na VPS (Watchtower + Cloudflare Tunnel)
+
+Para atualizar o backend automaticamente após cada `push` verde na `main` **sem abrir porta SSH**:
+
+1. **Na VPS**, copie `.env.prod.example` para `.env`, gere um token forte (`openssl rand -hex 32`) em `WATCHTOWER_HTTP_API_TOKEN` e suba o stack de produção:
+   ```bash
+   cp .env.prod.example .env
+   # edite o .env com WATCHTOWER_HTTP_API_TOKEN (e CLOUDFLARE_TUNNEL_TOKEN se usar --profile tunnel)
+   docker compose -f docker-compose.prod.yml up -d
+   # se o cloudflared também rodar por este compose:
+   # docker compose -f docker-compose.prod.yml --profile tunnel up -d
+   ```
+   Apenas o container `pharos-backend` possui o label `com.centurylinklabs.watchtower.enable=true`, e o Watchtower roda com polling periódico desligado (`WATCHTOWER_HTTP_API_PERIODIC_POLLS=false`) — só atualiza quando acionado via API HTTP.
+
+2. **No Cloudflare Zero Trust** (aba **Public Hostnames** do túnel):
+   - Adicione um hostname interno/dedicado (ex.: `deploy-pharos.yagomaia.com.br`) apontando para `HTTP` → `http://pharos-watchtower:8080`.
+   - O Watchtower não expõe porta no host; só o `cloudflared` na rede `pharos-network` o alcança, e toda requisição exige `Authorization: Bearer <WATCHTOWER_HTTP_API_TOKEN>`.
+
+3. **No GitHub** (`Settings` → `Secrets and variables` → `Actions`):
+   - **Secret** `WATCHTOWER_WEBHOOK_URL`: `https://deploy-pharos.yagomaia.com.br` (sem `/v1/update` no final)
+   - **Secret** `WATCHTOWER_HTTP_API_TOKEN`: o mesmo token definido no `.env` da VPS
+   - **Variable (opcional)** `BACKEND_HEALTHCHECK_URL`: `https://pharos-server.yagomaia.com.br/health` (atualize se trocar o domínio)
+
+4. **Rollback rápido na VPS:** defina `PHAROS_IMAGE_TAG=sha-<commit>` no `.env` e rode `docker compose -f docker-compose.prod.yml up -d`.
