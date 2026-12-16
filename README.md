@@ -220,15 +220,21 @@ Para atualizar o backend automaticamente após cada `push` verde na `main` **sem
    # se o cloudflared também rodar por este compose:
    # docker compose -f docker-compose.prod.yml --profile tunnel up -d
    ```
-   Apenas o container `pharos-backend` possui o label `com.centurylinklabs.watchtower.enable=true`, e o Watchtower roda com polling periódico desligado (`WATCHTOWER_HTTP_API_PERIODIC_POLLS=false`) — só atualiza quando acionado via API HTTP.
+   - Apenas o container `pharos-backend` possui o label `com.centurylinklabs.watchtower.enable=true`, e o Watchtower roda com polling periódico desligado (`WATCHTOWER_HTTP_API_PERIODIC_POLLS=false`) — só atualiza quando acionado via API HTTP.
+   - O `backend` mantém o bind local `127.0.0.1:8000:8000` (`BACKEND_HOST_BIND`) **e** participa da rede `pharos-network`, permanecendo compatível tanto com túneis apontando para `http://localhost:8000` quanto para `http://backend:8000`.
+   - **Acesso ao GHCR:** garanta que o pacote `ghcr.io/yagomaia/pharos_rpg_server` esteja com visibilidade **Public** no GitHub Packages, ou descomente o mount `/config.json:ro` no `docker-compose.prod.yml` após autenticar a VPS com `docker login ghcr.io`.
 
-2. **No Cloudflare Zero Trust** (aba **Public Hostnames** do túnel):
-   - Adicione um hostname interno/dedicado (ex.: `deploy-pharos.yagomaia.com.br`) apontando para `HTTP` → `http://pharos-watchtower:8080`.
+2. **No Cloudflare Zero Trust**:
+   - Na aba **Public Hostnames** do túnel, adicione um hostname dedicado (ex.: `deploy-pharos.yagomaia.com.br`) apontando para `HTTP` → `http://pharos-watchtower:8080`.
    - O Watchtower não expõe porta no host; só o `cloudflared` na rede `pharos-network` o alcança, e toda requisição exige `Authorization: Bearer <WATCHTOWER_HTTP_API_TOKEN>`.
+   - **Recomendado (Cloudflare Access):** crie uma aplicação Self-hosted para `deploy-pharos.yagomaia.com.br` com política **Service Auth** + um **Service Token** dedicado ao GitHub Actions, restringindo o endpoint na borda da Cloudflare antes mesmo de chegar ao túnel.
 
 3. **No GitHub** (`Settings` → `Secrets and variables` → `Actions`):
    - **Secret** `WATCHTOWER_WEBHOOK_URL`: `https://deploy-pharos.yagomaia.com.br` (sem `/v1/update` no final)
    - **Secret** `WATCHTOWER_HTTP_API_TOKEN`: o mesmo token definido no `.env` da VPS
+   - **Secrets (opcionais, recomendados com Cloudflare Access):** `CF_ACCESS_CLIENT_ID` e `CF_ACCESS_CLIENT_SECRET`
    - **Variable (opcional)** `BACKEND_HEALTHCHECK_URL`: `https://pharos-server.yagomaia.com.br/health` (atualize se trocar o domínio)
 
-4. **Rollback rápido na VPS:** defina `PHAROS_IMAGE_TAG=sha-<commit>` no `.env` e rode `docker compose -f docker-compose.prod.yml up -d`.
+   Ao final do deploy, o workflow consulta `/health` (até 18 tentativas × 5s) e exige `status: "ok"` **e** `version == ${{ github.sha }}` — falhando explicitamente se a nova imagem não tiver assumido o tráfego.
+
+4. **Rollback rápido na VPS:** defina `PHAROS_IMAGE_TAG=sha-<commit>` no `.env` e rode `docker compose -f docker-compose.prod.yml up -d`. Para retomar o CD automático depois, volte `PHAROS_IMAGE_TAG=latest` no `.env` e rode `docker compose -f docker-compose.prod.yml up -d`.

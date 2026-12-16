@@ -1,8 +1,8 @@
-from contextlib import closing
 import sqlite3
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
 
@@ -38,7 +38,9 @@ class CampaignApiTests(unittest.TestCase):
     def test_health_endpoint_reports_ready(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
+        body = response.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertIn("version", body)
 
     def campaign(self, owner):
         response = self.client.post(

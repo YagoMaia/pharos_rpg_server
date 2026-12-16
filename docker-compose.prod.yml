@@ -3,6 +3,11 @@ services:
     image: ghcr.io/yagomaia/pharos_rpg_server:${PHAROS_IMAGE_TAG:-latest}
     container_name: pharos-backend
     restart: unless-stopped
+    # Mantém bind apenas no loopback do host para preservar túneis existentes
+    # apontando para localhost:8000 sem expor a porta externamente, além de
+    # continuar acessível via http://backend:8000 na rede pharos-network.
+    ports:
+      - "${BACKEND_HOST_BIND:-127.0.0.1:8000}:8000"
     labels:
       # Apenas o backend é atualizado automaticamente pelo Watchtower.
       - "com.centurylinklabs.watchtower.enable=true"
@@ -46,7 +51,9 @@ services:
       - pharos-network
 
   watchtower:
-    image: containrrr/watchtower:latest
+    # Tag fixada para evitar quebra silenciosa por :latest; pode ser trocada via
+    # WATCHTOWER_IMAGE no .env (ex.: nickfedor/watchtower:<tag>).
+    image: ${WATCHTOWER_IMAGE:-containrrr/watchtower:1.7.1}
     container_name: pharos-watchtower
     restart: unless-stopped
     # Sem porta publicada no host: o webhook HTTP (:8080) só é alcançável
@@ -62,11 +69,14 @@ services:
       - TZ=America/Sao_Paulo
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Se o pacote no GHCR for privado, descomente a linha abaixo após rodar
+      # `docker login ghcr.io` na VPS:
+      # - ${DOCKER_CONFIG_PATH:-/root/.docker/config.json}:/config.json:ro
     networks:
       - pharos-network
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0}
     container_name: pharos-cloudflared
     restart: unless-stopped
     profiles:

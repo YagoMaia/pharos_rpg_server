@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "RPG WebSocket Server"
+    PHAROS_BUILD_SHA: str = "unknown"
     REDIS_URL: str = "redis://localhost:6379/0"
     CAMPAIGN_DB_PATH: str = "pharos.sqlite3"
 

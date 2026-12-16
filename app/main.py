@@ -49,7 +49,7 @@ def ping():
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": settings.PHAROS_BUILD_SHA}
 
 
 if __name__ == "__main__":

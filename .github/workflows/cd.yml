@@ -82,6 +82,8 @@ jobs:
           context: .
           file: Dockerfile
           push: true
+          build-args: |
+            PHAROS_BUILD_SHA=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -114,6 +116,8 @@ jobs:
         env:
           WATCHTOWER_WEBHOOK_URL: ${{ secrets.WATCHTOWER_WEBHOOK_URL }}
           WATCHTOWER_HTTP_API_TOKEN: ${{ secrets.WATCHTOWER_HTTP_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         shell: bash
         run: |
           if [ -z "$WATCHTOWER_WEBHOOK_URL" ] || [ -z "$WATCHTOWER_HTTP_API_TOKEN" ]; then
@@ -128,30 +132,50 @@ jobs:
 
           echo "skipped=false" >> "$GITHUB_OUTPUT"
           endpoint="${WATCHTOWER_WEBHOOK_URL%/}/v1/update"
-          echo "Acionando Watchtower em $endpoint ..."
-          curl --fail --silent --show-error --max-time 180 \
-            -X POST "$endpoint" \
+          curl_args=(
+            --fail --silent --show-error --max-time 180
+            -X POST "$endpoint"
             -H "Authorization: Bearer ${WATCHTOWER_HTTP_API_TOKEN}"
+          )
+          if [ -n "$CF_ACCESS_CLIENT_ID" ] && [ -n "$CF_ACCESS_CLIENT_SECRET" ]; then
+            curl_args+=(
+              -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}"
+              -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}"
+            )
+          fi
 
-      - name: Verify backend health after deploy
+          echo "Acionando Watchtower em $endpoint ..."
+          curl "${curl_args[@]}"
+
+      - name: Verify backend health and deployed SHA
         if: steps.watchtower.outputs.skipped != 'true'
         env:
           HEALTHCHECK_URL: ${{ vars.BACKEND_HEALTHCHECK_URL || 'https://pharos-server.yagomaia.com.br/health' }}
+          EXPECTED_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          echo "Aguardando backend responder em $HEALTHCHECK_URL ..."
-          for attempt in 1 2 3 4 5 6; do
-            if curl --fail --silent --show-error --max-time 10 "$HEALTHCHECK_URL"; then
-              echo ""
-              {
-                echo "## VPS Deploy Triggered"
-                echo ""
-                echo "- Watchtower atualizado com sucesso."
-                echo "- Healthcheck \`$HEALTHCHECK_URL\` respondeu OK (tentativa $attempt)."
-              } >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+          echo "Aguardando backend responder em $HEALTHCHECK_URL com version=$EXPECTED_SHA ..."
+          last_status=""
+          last_version=""
+          for attempt in $(seq 1 18); do
+            if body=$(curl --fail --silent --show-error --max-time 10 "$HEALTHCHECK_URL" 2>/dev/null); then
+              last_status=$(printf '%s' "$body" | jq -r '.status // ""')
+              last_version=$(printf '%s' "$body" | jq -r '.version // ""')
+              echo "Tentativa $attempt: status=${last_status:-<vazio>} version=${last_version:-<vazio>}"
+              if [ "$last_status" = "ok" ] && [ "$last_version" = "$EXPECTED_SHA" ]; then
+                {
+                  echo "## VPS Deploy Verified"
+                  echo ""
+                  echo "- Watchtower acionado e nova imagem confirmada em execução."
+                  echo "- Healthcheck \`$HEALTHCHECK_URL\` respondeu \`status=ok\` com \`version=$EXPECTED_SHA\` (tentativa $attempt)."
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              echo "Tentativa $attempt: endpoint indisponível (aguardando reinício do container)..."
             fi
             sleep 5
           done
-          echo "Healthcheck falhou após 6 tentativas em $HEALTHCHECK_URL" >&2
+          echo "Deploy não confirmado após 18 tentativas: esperado version=$EXPECTED_SHA, observado status='${last_status}' version='${last_version}'." >&2
+          echo "Verifique: (1) se o pacote GHCR está público ou se /config.json está montado no Watchtower, (2) logs do container pharos-watchtower, e (3) se PHAROS_IMAGE_TAG no .env da VPS não ficou fixado em uma tag de rollback." >&2
           exit 1

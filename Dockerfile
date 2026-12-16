@@ -23,6 +23,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Copia código da aplicação
 COPY app ./app
 
+# Identificação imutável da build para validação pós-deploy em /health
+# (declarada após COPY app para preservar o cache das camadas anteriores).
+ARG PHAROS_BUILD_SHA=unknown
+ENV PHAROS_BUILD_SHA=${PHAROS_BUILD_SHA}
+
 # Garante o diretório de persistência para o SQLite
 RUN mkdir -p /data
 
