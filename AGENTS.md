@@ -82,6 +82,14 @@ Não duplicar essas regras aqui; se houver dúvida, use `dev-standards` como fon
 
 ---
 
+## Changelog e Releases
+
+- Este servidor não mantém changelog próprio voltado ao usuário final: toda mudança de regra, contrato WebSocket/REST ou fluxo de sessão perceptível por Jogador ou Mestre deve ser registrada em `UNRELEASED_ITEMS` (`data/changelogData.ts`) no PR pareado do repositório `pharos_rpg`.
+- Mudanças que adicionem novos eventos ou campos obrigatórios ao cliente exigem deploy do `pharos_rpg_server` na VPS (`.github/workflows/cd.yml` via Watchtower) **antes** do merge/deploy do PR correspondente no `pharos_rpg`.
+- Releases técnicas do servidor usam tags SemVer `v*` (que publicam imagens versionadas no GHCR pelo `cd.yml`).
+
+---
+
 ## Skills úteis
 
 | Skill | Quando usar |
